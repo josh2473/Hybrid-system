@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Unified Malware Scanner</title>
+<style>
+  :root {
+    --bg-0: #14171C; --bg-1: #1B1F26; --bg-2: #232830;
+    --border: #2E343E; --text-primary: #E8EAED; --text-secondary: #9AA3AF;
+    --text-muted: #656D78; --accent: #4C8DFF;
+    --critical: #E24B4A; --high: #E0863A; --medium: #E0B93A; --low: #3AC17A;
+    --font-mono: 'SF Mono', 'Consolas', 'Monaco', monospace;
+    --font-sans: -apple-system, 'Segoe UI', Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg-0); color: var(--text-primary); font-family: var(--font-sans); min-height: 100vh; }
+  .wrap { max-width: 720px; margin: 0 auto; padding: 40px 20px 80px; }
+  h1 { font-size: 22px; font-weight: 600; margin-bottom: 4px; }
+  .subtitle { font-size: 13px; color: var(--text-secondary); margin-bottom: 28px; }
+
+  .mode-select {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;
+    margin-bottom: 24px;
+  }
+  .mode-card {
+    background: var(--bg-1); border: 1px solid var(--border); border-radius: 8px;
+    padding: 16px 12px; text-align: center; cursor: pointer; transition: all 0.15s;
+  }
+  .mode-card:hover { border-color: var(--text-muted); }
+  .mode-card.active { border-color: var(--accent); background: var(--bg-2); }
+  .mode-card-title { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+  .mode-card-sub { font-size: 11px; color: var(--text-muted); line-height: 1.4; }
+
+  .card { background: var(--bg-1); border: 1px solid var(--border); border-radius: 8px; padding: 20px; margin-bottom: 16px; }
+
+  label { display: block; font-size: 12px; color: var(--text-secondary); margin: 12px 0 6px; }
+  input[type="text"], input[type="password"] {
+    width: 100%; background: var(--bg-0); border: 1px solid var(--border); border-radius: 6px;
+    padding: 10px 12px; color: var(--text-primary); font-size: 13px;
+  }
+  input:focus { outline: none; border-color: var(--accent); }
+
+  button {
+    cursor: pointer; border: none; border-radius: 6px; font-size: 13px;
+    font-weight: 500; font-family: inherit;
+  }
+  .btn-primary { background: var(--accent); color: #fff; padding: 10px 16px; width: 100%; margin-top: 14px; }
+  .btn-primary:hover { background: #3D7AE0; }
+  .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn-secondary { background: transparent; border: 1px solid var(--border); color: var(--text-primary); padding: 8px 14px; }
+  .btn-secondary:hover { background: var(--bg-2); }
+
+  .upload-zone {
+    border: 1.5px dashed var(--border); border-radius: 8px; padding: 40px 24px;
+    text-align: center; cursor: pointer; transition: border-color 0.15s;
+  }
+  .upload-zone:hover, .upload-zone.dragover { border-color: var(--accent); }
+  .upload-zone-title { font-size: 14px; font-weight: 500; margin-bottom: 4px; }
+  .upload-zone-sub { font-size: 12px; color: var(--text-muted); }
+  #file-input { display: none; }
+
+  .file-chip {
+    display: flex; align-items: center; justify-content: space-between;
+    background: var(--bg-2); border-radius: 6px; padding: 10px 14px; margin-top: 10px; font-size: 13px;
+  }
+  .file-chip button { background: none; color: var(--critical); font-size: 15px; }
+
+  .badge { display: inline-block; padding: 3px 10px; border-radius: 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; }
+  .badge.critical { background: rgba(226,75,74,0.15); color: var(--critical); }
+  .badge.high { background: rgba(224,134,58,0.15); color: var(--high); }
+  .badge.medium, .badge.suspicious { background: rgba(224,185,58,0.15); color: var(--medium); }
+  .badge.low, .badge.clean { background: rgba(58,193,122,0.15); color: var(--low); }
+  .badge.unknown, .badge.inconclusive { background: rgba(101,109,120,0.2); color: var(--text-muted); }
+
+  .verdict-panel { text-align: center; padding: 24px; }
+  .verdict-score { font-size: 32px; font-weight: 700; font-family: var(--font-mono); margin: 8px 0; }
+  .verdict-filename { font-size: 12px; color: var(--text-muted); font-family: var(--font-mono); }
+
+  .section-title { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary); margin-bottom: 10px; }
+  ul.reasons { list-style: none; }
+  ul.reasons li { font-size: 12px; color: var(--text-secondary); margin-bottom: 6px; padding-left: 14px; position: relative; line-height: 1.4; }
+  ul.reasons li::before { content: '\2013'; position: absolute; left: 0; color: var(--text-muted); }
+
+  .error-msg { background: rgba(226,75,74,0.12); border: 1px solid rgba(226,75,74,0.3); color: var(--critical); font-size: 12px; padding: 10px 14px; border-radius: 6px; margin-top: 12px; }
+  .note-msg { background: rgba(76,141,255,0.1); border: 1px solid rgba(76,141,255,0.25); color: var(--text-secondary); font-size: 12px; padding: 10px 14px; border-radius: 6px; margin-bottom: 16px; }
+  .loading-msg { text-align: center; padding: 30px; color: var(--text-secondary); font-size: 13px; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Unified Malware Scanner</h1>
+  <p class="subtitle">Choose which engine analyzes your file — the standalone AI detector, the Trojan detection system's ML pipeline, or both combined.</p>
+
+  <div class="mode-select">
+    <div class="mode-card active" data-mode="ai" onclick="selectMode('ai')">
+      <div class="mode-card-title">AI Analysis</div>
+      <div class="mode-card-sub">Static analysis + Gemini reasoning. Any file type.</div>
+    </div>
+    <div class="mode-card" data-mode="trojan" onclick="selectMode('trojan')">
+      <div class="mode-card-title">Trojan System</div>
+      <div class="mode-card-sub">ML models + static analysis. .exe / .dll only.</div>
+    </div>
+    <div class="mode-card" data-mode="hybrid" onclick="selectMode('hybrid')">
+      <div class="mode-card-title">Hybrid</div>
+      <div class="mode-card-sub">Trojan system's ML, plus the AI agent's opinion. .exe / .dll only.</div>
+    </div>
+  </div>
+
+  <!-- Login card, shown only for Trojan / Hybrid modes -->
+  <div id="login-card" class="card hidden">
+    <div class="section-title">Sign in to the Trojan Detection System</div>
+    <div id="login-form">
+      <label>Username</label>
+      <input type="text" id="login-username">
+      <label>Password</label>
+      <input type="password" id="login-password">
+      <button class="btn-primary" onclick="handleLogin()">Sign in</button>
+      <div id="login-error" class="error-msg hidden"></div>
+    </div>
+    <div id="logged-in-state" class="hidden" style="font-size:13px; color: var(--low); margin-top: 6px;">
+      Signed in as <span id="logged-in-username"></span> ✓
+    </div>
+  </div>
+
+  <!-- Upload card -->
+  <div class="card">
+    <div id="upload-zone" class="upload-zone" onclick="document.getElementById('file-input').click()">
+      <div class="upload-zone-title">Click to select, or drag a file here</div>
+      <div class="upload-zone-sub" id="upload-zone-sub">Any file type accepted</div>
+      <input type="file" id="file-input" onchange="handleFileSelect(event)">
+    </div>
+    <div id="file-chip" class="file-chip hidden">
+      <span id="file-name"></span>
+      <button onclick="clearFile()">✕</button>
+    </div>
+    <button id="scan-button" class="btn-primary" disabled onclick="runScan()">Scan File</button>
+  </div>
+
+  <div id="loading" class="loading-msg hidden">Analyzing file — this may take a moment (services may need to wake up)…</div>
+  <div id="error-box" class="error-msg hidden"></div>
+  <div id="result-box"></div>
+</div>
+
+<script>
+  // ---------------------------------------------------------------
+  // Update these to your deployed backend URLs.
+  // ---------------------------------------------------------------
+  const AI_DETECTOR_URL = 'https://ai-malware-detector-9uut.onrender.com/scan';
+  const TROJAN_API_BASE = 'https://trojan-detector.onrender.com';
+
+  let currentMode = 'ai';
+  let selectedFile = null;
+  let trojanToken = null;
+
+  function selectMode(mode) {
+    currentMode = mode;
+    document.querySelectorAll('.mode-card').forEach(el => el.classList.toggle('active', el.dataset.mode === mode));
+
+    const needsLogin = mode === 'trojan' || mode === 'hybrid';
+    document.getElementById('login-card').classList.toggle('hidden', !needsLogin);
+
+    const fileInput = document.getElementById('file-input');
+    const sub = document.getElementById('upload-zone-sub');
+    if (mode === 'ai') {
+      fileInput.accept = '.exe,.dll,.apk,.php,.js,.pdf,.docx,.zip,.rar';
+      sub.textContent = 'Supported: .exe .dll .apk .php .js .pdf .docx .zip .rar';
+    } else {
+      fileInput.accept = '.exe,.dll';
+      sub.textContent = '.exe or .dll only';
+    }
+
+    clearResults();
+    updateScanButtonState();
+  }
+
+  function updateScanButtonState() {
+    const needsLogin = currentMode === 'trojan' || currentMode === 'hybrid';
+    const loggedIn = !!trojanToken;
+    document.getElementById('scan-button').disabled = !selectedFile || (needsLogin && !loggedIn);
+  }
+
+  // ---------- Login (Trojan / Hybrid modes) ----------
+  async function handleLogin() {
+    const username = document.getElementById('login-username').value.trim();
+    const password = document.getElementById('login-password').value;
+    const errorEl = document.getElementById('login-error');
+    errorEl.classList.add('hidden');
+
+    if (!username || !password) {
+      errorEl.textContent = 'Enter your username and password.';
+      errorEl.classList.remove('hidden');
+      return;
+    }
+
+    try {
+      const res = await fetch(`${TROJAN_API_BASE}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password })
+      });
+      if (!res.ok) {
+        errorEl.textContent = 'Incorrect username or password.';
+        errorEl.classList.remove('hidden');
+        return;
+      }
+      const data = await res.json();
+      trojanToken = data.access_token;
+      document.getElementById('login-form').classList.add('hidden');
+      document.getElementById('logged-in-state').classList.remove('hidden');
+      document.getElementById('logged-in-username').textContent = username;
+      updateScanButtonState();
+    } catch (e) {
+      errorEl.textContent = 'Could not reach the Trojan system. It may still be waking up (Render free tier) — try again in a moment.';
+      errorEl.classList.remove('hidden');
+    }
+  }
+
+  // ---------- File selection ----------
+  const uploadZone = document.getElementById('upload-zone');
+  uploadZone.addEventListener('dragover', e => { e.preventDefault(); uploadZone.classList.add('dragover'); });
+  uploadZone.addEventListener('dragleave', () => uploadZone.classList.remove('dragover'));
+  uploadZone.addEventListener('drop', e => {
+    e.preventDefault();
+    uploadZone.classList.remove('dragover');
+    if (e.dataTransfer.files.length) setFile(e.dataTransfer.files[0]);
+  });
+
+  function handleFileSelect(e) {
+    if (e.target.files.length) setFile(e.target.files[0]);
+  }
+
+  function setFile(file) {
+    selectedFile = file;
+    document.getElementById('file-name').textContent = file.name;
+    document.getElementById('file-chip').classList.remove('hidden');
+    clearResults();
+    updateScanButtonState();
+  }
+
+  function clearFile() {
+    selectedFile = null;
+    document.getElementById('file-input').value = '';
+    document.getElementById('file-chip').classList.add('hidden');
+    updateScanButtonState();
+  }
+
+  function clearResults() {
+    document.getElementById('result-box').innerHTML = '';
+    document.getElementById('error-box').classList.add('hidden');
+  }
+
+  // ---------- Scanning ----------
+  async function runScan() {
+    clearResults();
+    document.getElementById('loading').classList.remove('hidden');
+    document.getElementById('scan-button').disabled = true;
+
+    try {
+      let result, shape;
+      if (currentMode === 'ai') {
+        result = await scanViaAiDetector();
+        shape = 'ai';
+      } else if (currentMode === 'trojan') {
+        result = await scanViaTrojan(false);
+        shape = 'trojan';
+      } else {
+        result = await scanViaTrojan(true);
+        shape = 'trojan';
+      }
+      renderResult(result, shape);
+    } catch (e) {
+      document.getElementById('error-box').textContent = e.message || 'Scan failed. Please try again.';
+      document.getElementById('error-box').classList.remove('hidden');
+    } finally {
+      document.getElementById('loading').classList.add('hidden');
+      updateScanButtonState();
+    }
+  }
+
+  async function scanViaAiDetector() {
+    const formData = new FormData();
+    formData.append('file', selectedFile);
+    const res = await fetch(AI_DETECTOR_URL, { method: 'POST', body: formData });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'AI detector scan failed.');
+    return data;
+  }
+
+  async function scanViaTrojan(useAi) {
+    const formData = new FormData();
+    formData.append('file', selectedFile);
+    const res = await fetch(`${TROJAN_API_BASE}/scan?use_ai=${useAi}`, {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${trojanToken}` },
+      body: formData
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'Trojan system scan failed.');
+    return data;
+  }
+
+  // ---------- Rendering ----------
+  function riskBadgeClass(level) {
+    return (level || 'unknown').toLowerCase();
+  }
+
+  function renderResult(r, shape) {
+    const box = document.getElementById('result-box');
+
+    if (shape === 'ai') {
+      // AI-Malware-Detector response shape: overall_verdict, rule_score, ai_verdict
+      const verdict = r.overall_verdict || 'unknown';
+      box.innerHTML = `
+        <div class="card verdict-panel">
+          <span class="badge ${riskBadgeClass(verdict)}">${verdict}</span>
+          <div class="verdict-filename" style="margin-top:10px;">${escapeHtml(r.filename)}</div>
+        </div>
+        <div class="card">
+          <div class="section-title">Rule-based analysis (score: ${r.rule_score?.score ?? '—'}/100)</div>
+          <ul class="reasons">${(r.rule_score?.reasons || []).map(x => `<li>${escapeHtml(x)}</li>`).join('')}</ul>
+        </div>
+        <div class="card">
+          <div class="section-title">AI reasoning (Gemini)</div>
+          <p style="font-size:13px; color: var(--text-secondary); line-height:1.5;">${escapeHtml(r.ai_verdict?.explanation || 'No explanation available.')}</p>
+          ${r.ai_verdict?.confidence != null ? `<p style="font-size:11px; color: var(--text-muted); margin-top:8px;">Confidence: ${r.ai_verdict.confidence}%</p>` : ''}
+        </div>
+      `;
+    } else {
+      // Trojan system response shape: risk_score, risk_level, risk_reasons, (+ ai_* if hybrid)
+      box.innerHTML = `
+        <div class="card verdict-panel">
+          <span class="badge ${riskBadgeClass(r.risk_level)}">${r.risk_level}</span>
+          <div class="verdict-score">${r.risk_score.toFixed(0)} / 100</div>
+          <div class="verdict-filename">${escapeHtml(r.filename)}</div>
+        </div>
+        <div class="card">
+          <div class="section-title">Risk factors</div>
+          <ul class="reasons">${(r.risk_reasons || []).map(x => `<li>${escapeHtml(x)}</li>`).join('')}</ul>
+        </div>
+        <div class="card">
+          <div class="section-title">Model outputs</div>
+          <ul class="reasons">
+            <li>Random Forest malicious probability: ${(r.rf_malicious_probability * 100).toFixed(1)}%</li>
+            <li>Section entropy: ${r.max_section_entropy.toFixed(2)} / 8.0</li>
+            <li>Suspicious API calls: ${r.suspicious_api_count}${r.suspicious_apis_found?.length ? ' (' + r.suspicious_apis_found.join(', ') + ')' : ''}</li>
+            <li>Digitally signed: ${r.has_digital_signature ? 'Yes' : 'No'}</li>
+          </ul>
+        </div>
+        ${r.ai_risk_level ? `
+        <div class="card">
+          <div class="section-title">AI agent opinion (Gemini)</div>
+          <span class="badge ${riskBadgeClass(r.ai_risk_level)}">${r.ai_risk_level} risk</span>
+          <p style="font-size:13px; color: var(--text-secondary); line-height:1.5; margin-top:10px;">${escapeHtml(r.ai_explanation || '')}</p>
+          ${r.ai_confidence != null ? `<p style="font-size:11px; color: var(--text-muted); margin-top:8px;">Confidence: ${r.ai_confidence}%</p>` : ''}
+        </div>
+        ` : ''}
+      `;
+    }
+  }
+
+  function escapeHtml(str) {
+    const div = document.createElement('div');
+    div.textContent = String(str ?? '');
+    return div.innerHTML;
+  }
+</script>
+</body>
+</html>
