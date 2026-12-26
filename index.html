@@ -35,10 +35,11 @@
   .card { background: var(--bg-1); border: 1px solid var(--border); border-radius: 8px; padding: 20px; margin-bottom: 16px; }
 
   label { display: block; font-size: 12px; color: var(--text-secondary); margin: 12px 0 6px; }
-  input[type="text"], input[type="password"] {
+  input[type="text"], input[type="password"], input[type="date"] {
     width: 100%; background: var(--bg-0); border: 1px solid var(--border); border-radius: 6px;
     padding: 10px 12px; color: var(--text-primary); font-size: 13px;
   }
+  input[type="date"] { color-scheme: dark; }
   input:focus { outline: none; border-color: var(--accent); }
 
   button {
@@ -86,6 +87,13 @@
   .note-msg { background: rgba(76,141,255,0.1); border: 1px solid rgba(76,141,255,0.25); color: var(--text-secondary); font-size: 12px; padding: 10px 14px; border-radius: 6px; margin-bottom: 16px; }
   .loading-msg { text-align: center; padding: 30px; color: var(--text-secondary); font-size: 13px; }
   .hidden { display: none !important; }
+  dialog {
+    margin: auto; width: calc(100% - 32px); max-width: 360px; padding: 28px;
+    background: var(--bg-1); color: var(--text-primary);
+    border: 1px solid var(--border); border-radius: 8px;
+  }
+  dialog::backdrop { background: rgba(0,0,0,0.6); }
+  .dob-skip { width: 100%; margin-top: 10px; }
 </style>
 </head>
 <body>
@@ -142,6 +150,19 @@
   <div id="error-box" class="error-msg hidden"></div>
   <div id="result-box"></div>
 </div>
+
+<!-- Shown once after sign in to accounts with no date of birth. Escape and Not now both skip it. -->
+<dialog id="dob-dialog" aria-labelledby="dob-title">
+  <form>
+    <div class="section-title" id="dob-title">When is your birthday?</div>
+    <div class="note-msg" style="margin-bottom: 0">We use it to wish you a happy birthday. Other users never see it.</div>
+    <label for="dob-input">Date of birth</label>
+    <input type="date" id="dob-input" min="1900-01-01" autocomplete="bday" required>
+    <div id="dob-error" class="error-msg hidden" role="alert"></div>
+    <button type="submit" class="btn-primary" id="dob-save">Save</button>
+    <button type="button" class="btn-secondary dob-skip" onclick="this.closest('dialog').close()">Not now</button>
+  </form>
+</dialog>
 
 <script>
   // ---------------------------------------------------------------
@@ -211,10 +232,165 @@
       document.getElementById('logged-in-state').classList.remove('hidden');
       document.getElementById('logged-in-username').textContent = username;
       updateScanButtonState();
+      checkDateOfBirth(trojanToken, username, () => true); // this page has no sign out
     } catch (e) {
       errorEl.textContent = 'Could not reach the Trojan system. It may still be waking up (Render free tier) — try again in a moment.';
       errorEl.classList.remove('hidden');
     }
+  }
+
+  // ---------- Date of birth ----------
+  const localToday = () => new Date().toLocaleDateString('en-CA'); // en-CA formats as YYYY-MM-DD
+  let stopBirthday = () => {};
+
+  /** After sign in: wish them if it is their birthday, or ask once if no date is saved. Never blocks sign in. */
+  async function checkDateOfBirth(token, username, stillSignedIn) {
+    const call = (options = {}) => fetch(`${TROJAN_API_BASE}/auth/me/date-of-birth`, {
+      ...options,
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` }
+    });
+    const start = dob => {
+      stopBirthday();
+      stopBirthday = watchBirthday(username, dob, username);
+    };
+    try {
+      const res = await call();
+      if (!res.ok) return; // older server, or the date is unavailable
+      const dob = (await res.json()).date_of_birth;
+      if (!stillSignedIn()) return;
+      if (dob) start(dob);
+      else askDateOfBirth(async value => {
+        const saved = await call({ method: 'PUT', body: JSON.stringify({ date_of_birth: value }) });
+        if (!saved.ok) throw new Error('not saved');
+        if (stillSignedIn()) start(value);
+      });
+    } catch (e) {
+      // the wish is a nicety: never get in the way of signing in
+    }
+  }
+
+  function askDateOfBirth(save) {
+    const dialog = document.getElementById('dob-dialog');
+    const input = document.getElementById('dob-input');
+    const error = document.getElementById('dob-error');
+    const button = document.getElementById('dob-save');
+    input.value = '';
+    input.max = localToday();
+    error.classList.add('hidden');
+    button.disabled = false;
+    dialog.querySelector('form').onsubmit = async e => {
+      e.preventDefault();
+      button.disabled = true;
+      error.classList.add('hidden');
+      try {
+        if (!validDob(input.value)) throw new Error('Enter a real date of birth.');
+        await save(input.value).catch(() => { throw new Error('Could not save. Try again, or choose Not now.'); });
+        dialog.close();
+      } catch (err) {
+        error.textContent = err.message;
+        error.classList.remove('hidden');
+      }
+      button.disabled = false;
+    };
+    dialog.showModal();
+  }
+
+  // ---------- Birthday wish ----------
+  // Birthday wish: shown once per birthday, per device. No dependencies.
+  // dob is 'YYYY-MM-DD'. Keep it private: never log it or put it in lists other users can see.
+  /** True if the text is a real past date a person could be born on. Validate on the server too. */
+  function validDob(dob, today = new Date()) {
+      if (typeof dob !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dob))
+          return false;
+      const [y, m, d] = dob.split('-').map(Number);
+      const date = new Date(y, m - 1, d);
+      return y >= 1900 && date.getMonth() === m - 1 && date.getDate() === d && date <= today;
+  }
+  /** 29 February birthdays are celebrated on 28 February in other years. */
+  function isBirthday(dob, today = new Date()) {
+      if (!validDob(dob, today))
+          return false;
+      let [, m, d] = dob.split('-').map(Number);
+      if (m === 2 && d === 29 && new Date(today.getFullYear(), 1, 29).getMonth() !== 1)
+          d = 28;
+      return today.getMonth() === m - 1 && today.getDate() === d;
+  }
+  /** Show the wish if it is their birthday and this device has not shown it this year. */
+  function celebrateBirthday(userKey, dob, name = '') {
+      if (!isBirthday(dob) || document.getElementById('birthday-wish'))
+          return;
+      const key = `birthday-wish:${userKey}`;
+      const year = String(new Date().getFullYear());
+      try {
+          // shortcut: remembered per device, move to the server if one wish across devices is needed
+          if (localStorage.getItem(key) === year)
+              return;
+          localStorage.setItem(key, year);
+      }
+      catch {
+          // storage blocked: still wish them
+      }
+      show(name.trim());
+  }
+  /** Call once the signed in user is known. Also covers an app left open past midnight. Returns a stop function. */
+  function watchBirthday(userKey, dob, name = '') {
+      const run = () => {
+          if (document.visibilityState === 'visible')
+              celebrateBirthday(userKey, dob, name);
+      };
+      run();
+      document.addEventListener('visibilitychange', run);
+      return () => document.removeEventListener('visibilitychange', run);
+  }
+  function show(name) {
+      const box = document.createElement('div');
+      box.id = 'birthday-wish';
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-label', 'Birthday wish');
+      box.style.cssText =
+          'position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;background:rgba(10,20,40,.75);overflow:hidden;padding:16px';
+      const card = document.createElement('div');
+      card.style.cssText =
+          'position:relative;z-index:1;background:#fff;color:#14213d;border-radius:24px;padding:32px 28px;max-width:340px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.4);font-family:system-ui,sans-serif';
+      const cake = document.createElement('div');
+      cake.textContent = '🎂';
+      cake.style.fontSize = '64px';
+      const title = document.createElement('h2');
+      title.textContent = name ? `Happy birthday, ${name}!` : 'Happy birthday!';
+      title.style.cssText = 'margin:12px 0 8px;font-size:26px;color:#14213d';
+      const text = document.createElement('p');
+      text.textContent = 'We are so glad you are here. Have a wonderful day.';
+      text.style.cssText = 'margin:0 0 20px;color:#14213d';
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Thank you';
+      button.style.cssText =
+          'border:0;border-radius:999px;padding:12px 28px;font-size:16px;background:#14213d;color:#fff;cursor:pointer';
+      card.append(cake, title, text, button);
+      box.append(card);
+      const close = () => {
+          box.remove();
+          document.removeEventListener('keydown', onKey);
+      };
+      const onKey = (e) => {
+          if (e.key === 'Escape')
+              close();
+      };
+      button.addEventListener('click', close);
+      document.addEventListener('keydown', onKey);
+      document.body.append(box);
+      button.focus();
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches)
+          return;
+      const colours = ['#ffb703', '#fb5607', '#ff006e', '#8338ec', '#3a86ff', '#38b000'];
+      for (let i = 0; i < 120; i++) {
+          const bit = document.createElement('i');
+          bit.setAttribute('aria-hidden', 'true');
+          bit.style.cssText = `position:absolute;top:-20px;left:${Math.random() * 100}%;width:8px;height:14px;background:${colours[i % colours.length]}`;
+          box.append(bit);
+          bit.animate?.([{ transform: 'translateY(0) rotate(0deg)' }, { transform: `translateY(110vh) rotate(${Math.random() * 720}deg)` }], { duration: 2500 + Math.random() * 2500, delay: Math.random() * 1500, iterations: 3, fill: 'both' });
+      }
   }
 
   // ---------- File selection ----------
